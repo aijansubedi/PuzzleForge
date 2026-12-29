@@ -7,6 +7,7 @@ import { SolvePanel } from './components/SolvePanel';
 import { PatternsTab } from './components/PatternsTab';
 import { EditorTab } from './components/EditorTab';
 import { ScannerTab } from './components/ScannerTab';
+import { VirtualTab } from './components/VirtualTab';
 import { GuideTab } from './components/GuideTab';
 import { Icon } from './components/Icon';
 
@@ -17,6 +18,7 @@ const TABS: TabDef[] = [
   { id: 'patterns', label: 'Patterns', short: 'Patterns', icon: 'patterns' },
   { id: 'editor', label: 'Editor', short: 'Editor', icon: 'edit' },
   { id: 'scanner', label: 'Scanner', short: 'Scanner', icon: 'scan' },
+  { id: 'virtual', label: 'Virtual', short: 'Virtual', icon: 'rotate3d' },
   { id: 'guide', label: 'Guide', short: 'Guide', icon: 'book' },
 ];
 
@@ -208,7 +210,7 @@ export function App() {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       const s = useAppStore.getState();
       if (!s.sequence || s.sequence.moves.length === 0) return;
-      if (s.activeTab !== 'solve' && s.activeTab !== 'patterns') return;
+      if (s.activeTab !== 'solve' && s.activeTab !== 'patterns' && s.activeTab !== 'virtual') return;
       if (e.code === 'Space') {
         e.preventDefault();
         if (s.isPlaying) s.pause();
@@ -236,6 +238,7 @@ export function App() {
           {activeTab === 'patterns' && <PatternsTab />}
           {activeTab === 'editor' && <EditorTab />}
           {activeTab === 'scanner' && <ScannerTab />}
+          {activeTab === 'virtual' && <VirtualTab />}
           {activeTab === 'guide' && <GuideTab />}
         </div>
       </main>

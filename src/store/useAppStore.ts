@@ -17,7 +17,24 @@ export type AnimState = {
   duration: number;
   /** True when the current step is part of continuous play (controls gap). */
   playing: boolean;
+  /**
+   * True for standalone manual turns and scramble animation. Manual turns are
+   * not part of the sequence cursor: finishing one commits the move directly.
+   */
+  manual?: boolean;
+  /** Remaining move names for a chained manual animation (animated scramble). */
+  queue?: string[];
+  /**
+   * Fraction of this move already completed by a live drag before release
+   * (manual drag handoff). The animation starts at this progress and finishes
+   * the remaining fraction.
+   */
+  from?: number;
+  /** Signed target rotation angle for the handoff (keeps the live drag direction). */
+  angle?: number;
 };
+
+export type MoveHandoff = { from?: number; angle?: number };
 
 export type SequenceState = {
   label: string;
@@ -62,6 +79,17 @@ export function stepDurationFor(speed: number): number {
   return Math.round(Math.max(150, Math.min(2600, 620 / Math.max(0.25, Math.min(3, speed)))));
 }
 
+/** Snappier duration for a direct drag/button turn on the virtual cube. */
+export function manualDurationFor(speed: number): number {
+  return Math.round(Math.max(90, Math.min(700, 230 / Math.max(0.25, Math.min(3, speed)))));
+}
+
+/** Per-move duration for an animated scramble so shuffles stay brisk. */
+export function scrambleDurationFor(moves: number): number {
+  if (moves <= 0) return 1;
+  return Math.round(Math.max(45, Math.min(150, 1300 / moves)));
+}
+
 export type AppState = {
   puzzleId: string;
   state: Uint8Array;
@@ -98,7 +126,7 @@ export type AppState = {
   toast: { id: number; text: string; tone: 'info' | 'success' | 'error' } | null;
 };
 
-export type TabId = 'solve' | 'patterns' | 'editor' | 'scanner' | 'guide';
+export type TabId = 'solve' | 'patterns' | 'editor' | 'scanner' | 'virtual' | 'guide';
 
 const initialPuzzleId = '3x3';
 
@@ -131,12 +159,20 @@ export type AppActions = {
   clearBoard: () => void;
   resetBoard: () => void;
   applyManualMove: (name: string) => void;
+  /**
+   * Animated standalone turn (virtual cube drag / move pad). When a live drag
+   * already rotated the layer, pass its handoff so the animation continues
+   * smoothly from the held position.
+   */
+  performMove: (name: string, opts?: MoveHandoff) => void;
+  /** Reset to solved and animate a freshly generated scramble. */
+  scrambleAnimated: (length?: number) => void;
   setPaletteColor: (c: number) => void;
   setPaintMode: (b: boolean) => void;
   applyExternalState: (next: Uint8Array, label?: string) => void;
   // Scramble & solve
   scramble: (length?: number) => void;
-  solve: () => Promise<void>;
+  solve: (opts?: { autoPlay?: boolean }) => Promise<void>;
   cancelSolveHint: () => void;
   runDiagnostics: () => DiagnosticReport;
   selectIssue: (id: string | null) => void;
@@ -238,7 +274,8 @@ export const useAppStore = create<AppState & AppActions>((set, get) => ({
   },
 
   undo: () => {
-    const { undoStack, redoStack, state } = get();
+    const { undoStack, redoStack, state, anim } = get();
+    if (anim?.manual) return;
     if (!undoStack.length) return;
     const prev = undoStack[undoStack.length - 1];
     set({
@@ -256,7 +293,8 @@ export const useAppStore = create<AppState & AppActions>((set, get) => ({
   },
 
   redo: () => {
-    const { undoStack, redoStack, state } = get();
+    const { undoStack, redoStack, state, anim } = get();
+    if (anim?.manual) return;
     if (!redoStack.length) return;
     const next = redoStack[redoStack.length - 1];
     set({
@@ -356,6 +394,85 @@ export const useAppStore = create<AppState & AppActions>((set, get) => ({
     });
   },
 
+  performMove: (name, opts) => {
+    const s = get();
+    if (s.anim || s.solveStatus === 'running') return;
+    const puzzle = getPuzzle(s.puzzleId);
+    const mv = puzzle.moveByName[name];
+    if (!mv) return;
+    s.pushUndo();
+    const token = s.animSeq + 1;
+    const baseDuration = manualDurationFor(s.speed);
+    let from: number | undefined;
+    let angle: number | undefined;
+    if (opts && typeof opts.from === 'number' && Number.isFinite(opts.from)) {
+      from = opts.from;
+      if (opts.angle !== undefined && Number.isFinite(opts.angle)) angle = opts.angle;
+    }
+    // Finish only the part of the turn that is still left, but keep a short
+    // minimum so an almost-complete drag still lands smoothly.
+    const duration =
+      from !== undefined
+        ? Math.min(baseDuration, Math.max(50, Math.round(baseDuration * Math.abs(1 - from))))
+        : baseDuration;
+    set({
+      ...clearPlaybackFields(),
+      animSeq: token,
+      anim: {
+        move: mv.name,
+        dir: 1,
+        token,
+        duration,
+        playing: false,
+        manual: true,
+        ...(from !== undefined ? { from } : {}),
+        ...(angle !== undefined ? { angle } : {}),
+      },
+      diagnostic: null,
+      selectedIssueId: null,
+      highlightStickers: [],
+      selectedSticker: null,
+      solveStatus: 'idle',
+      solveError: null,
+      solveProgress: null,
+    });
+  },
+
+  scrambleAnimated: (length) => {
+    const s = get();
+    if (s.anim || s.solveStatus === 'running') return;
+    const puzzle = getPuzzle(s.puzzleId);
+    const len = length ?? DEFAULT_SCRAMBLE_LENGTH[s.puzzleId] ?? 20;
+    const names = makeScramble(puzzle, len).map((m) => m.name);
+    if (!names.length) return;
+    s.pushUndo();
+    const token = s.animSeq + 1;
+    const duration = scrambleDurationFor(names.length);
+    set({
+      ...clearPlaybackFields(),
+      state: solvedState(puzzle),
+      animSeq: token,
+      anim: {
+        move: names[0],
+        dir: 1,
+        token,
+        duration,
+        playing: false,
+        manual: true,
+        queue: names.slice(1),
+      },
+      lastScramble: names,
+      diagnostic: null,
+      selectedIssueId: null,
+      highlightStickers: [],
+      selectedSticker: null,
+      solveStatus: 'idle',
+      solveError: null,
+      solveProgress: null,
+    });
+    warmSolverWorker(s.puzzleId);
+  },
+
   setPaletteColor: (c) => set({ paletteColor: c }),
   setPaintMode: (b) => set({ paintMode: b }),
 
@@ -403,7 +520,7 @@ export const useAppStore = create<AppState & AppActions>((set, get) => ({
     void state;
   },
 
-  solve: async () => {
+  solve: async (opts) => {
     const { puzzleId, state, solveStatus } = get();
     if (solveStatus === 'running') return;
     const puzzle = getPuzzle(puzzleId);
@@ -444,6 +561,7 @@ export const useAppStore = create<AppState & AppActions>((set, get) => ({
         highlightStickers: [],
         loadedPatternId: null,
       });
+      if (opts?.autoPlay && sol.moves.length > 0) get().play();
       const rec: SolveRecord = {
         puzzleId,
         scramble: cur.lastScramble ?? [],
@@ -582,6 +700,32 @@ export const useAppStore = create<AppState & AppActions>((set, get) => ({
       return;
     }
     const nextState = applyMove(s.state, mv);
+    if (s.anim.manual) {
+      const queue = s.anim.queue;
+      if (queue && queue.length > 0) {
+        const nextName = queue[0];
+        const nextDef = puzzle.moveByName[nextName];
+        if (nextDef) {
+          const nextToken = s.animSeq + 1;
+          set({
+            state: nextState,
+            animSeq: nextToken,
+            anim: {
+              move: nextDef.name,
+              dir: 1,
+              token: nextToken,
+              duration: s.anim.duration,
+              playing: false,
+              manual: true,
+              queue: queue.slice(1),
+            },
+          });
+          return;
+        }
+      }
+      set({ state: nextState, anim: null, isPlaying: false, selectedSticker: null });
+      return;
+    }
     const nextCursor = s.cursor + s.anim.dir;
     const seq = s.sequence;
     const seqLen = seq?.moves.length ?? 0;

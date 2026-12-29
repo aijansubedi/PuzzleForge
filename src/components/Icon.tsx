@@ -13,6 +13,14 @@ const PATHS: Record<string, React.ReactNode> = {
       <path d="M4 12h16" />
     </>
   ),
+  rotate3d: (
+    <>
+      <path d="M20.2 12a8.2 8.2 0 1 1-2.4-5.8" />
+      <path d="M20.5 3.8v4.6h-4.6" />
+      <path d="M12 8.2 8.4 10.2v3.6l3.6 2 3.6-2v-3.6L12 8.2Z" />
+      <path d="M8.4 10.2 12 12.2l3.6-2M12 12.2v3.6" />
+    </>
+  ),
   edit: (
     <>
       <path d="M4 20h4l10.5-10.5a2.1 2.1 0 0 0-3-3L5 17v3Z" />

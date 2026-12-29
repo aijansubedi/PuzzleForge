@@ -39,7 +39,9 @@ async function scrambleAndSolve(page: Page, timeout = 150_000): Promise<number> 
   const n = Number.parseInt(lengthText.replace(/[^\d]/g, ''), 10);
   expect(Number.isFinite(n), `solution length text: ${lengthText}`).toBe(true);
   expect(n).toBeGreaterThan(0);
-  await expect(page.locator('[data-testid="stage-status"]')).toContainText('Strictly solved');
+  // A solution starts at cursor 0: the board stays scrambled until playback runs.
+  await expect(page.locator('[data-testid="stage-status"]')).toContainText('Scrambled');
+  await expect(page.locator('[data-testid="pb-progress-text"]')).toHaveText(`0 / ${n}`);
   return n;
 }
 
@@ -58,12 +60,16 @@ test('3×3: scramble, solve in the worker, replay controls, speed and history', 
   await expect(page.locator('[data-testid="solution-summary"]')).toContainText('Moves');
   await expect(page.locator('[data-testid="solution-alg"]')).not.toBeEmpty();
   await expect(page.locator('[data-testid="playback-bar"]')).toBeVisible();
-  await expect(page.locator('[data-testid="pb-progress-text"]')).toHaveText(`${n} / ${n}`);
-  await expect(page.locator('[data-testid="pb-done"]')).toBeVisible();
+  // A fresh solution waits at the scrambled start until the user presses Play.
+  await expect(page.locator('[data-testid="pb-progress-text"]')).toHaveText(`0 / ${n}`);
+  await expect(page.locator('[data-testid="pb-current-move"]')).toBeVisible();
+  await expect(page.locator('[data-testid="pb-reset"]')).toBeDisabled();
   await expect(page.locator('[data-testid="recent-solves"]')).toContainText('3×3', { timeout: 15_000 });
   await expect(page.locator('[data-testid="recent-solves"]')).toContainText(`${n} moves`);
 
-  // Reset jumps to the scrambled start without losing the sequence.
+  // Single step forward, then Reset jumps back to the scrambled start without losing the sequence.
+  await page.locator('[data-testid="pb-forward"]').click();
+  await expect(page.locator('[data-testid="pb-progress-text"]')).toHaveText(`1 / ${n}`, { timeout: 12_000 });
   await page.locator('[data-testid="pb-reset"]').click();
   await expect(page.locator('[data-testid="pb-progress-text"]')).toHaveText(`0 / ${n}`);
   await expect(page.locator('[data-testid="stage-status"]')).toContainText('Scrambled');

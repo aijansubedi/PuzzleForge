@@ -146,6 +146,15 @@ test('scanner: camera error handling, six photo faces, uncertain sticker resolut
   await page.locator('[data-testid="solve-btn"]').click();
   await expect(page.locator('[data-testid="solution-summary"], [data-testid="solve-error"]')).toBeVisible({ timeout: 120_000 });
   await expect(page.locator('[data-testid="solve-error"]')).toHaveCount(0);
+  await expect(page.locator('[data-testid="solution-summary"]')).toContainText('Verified on original state');
+  const n = Number.parseInt(await page.locator('[data-testid="solution-length"]').innerText(), 10);
+  expect(n).toBeGreaterThan(0);
+  // A fresh solution waits at the scrambled start; replaying it solves the scanned scramble.
+  await expect(page.locator('[data-testid="pb-progress-text"]')).toHaveText(`0 / ${n}`);
+  await expect(page.locator('[data-testid="stage-status"]')).toContainText('Scrambled');
+  await page.locator('[data-testid="pb-speed"]').fill('3');
+  await page.locator('[data-testid="pb-play"]').click();
+  await expect(page.locator('[data-testid="pb-done"]')).toBeVisible({ timeout: 90_000 });
   await expect(page.locator('[data-testid="stage-status"]')).toContainText('Strictly solved');
 
   expect(errors).toEqual([]);

@@ -1,6 +1,6 @@
 # PuzzleForge
 
-A fully client-side universal twisty-puzzle workbench: verified solvers for 14 puzzles, a physical-cube diagnostic/repair helper, a 122-pattern verified pattern library, linked 2D-net + 3D sticker editors, a webcam/photo sticker scanner, and 3D move playback.
+A fully client-side universal twisty-puzzle workbench: verified solvers for 14 puzzles, a physical-cube diagnostic/repair helper, a 122-pattern verified pattern library, linked 2D-net + 3D sticker editors, a webcam/photo sticker scanner, a hands-on virtual cube, and 3D move playback.
 
 Everything runs locally in the browser. There is no backend, no analytics, and no upload of puzzle states or camera images.
 
@@ -10,6 +10,7 @@ Everything runs locally in the browser. There is no backend, no analytics, and n
 - **Pattern Library** — 122 verified patterns across 13 categories. Every pattern stores its exact algorithm and the final sticker state computed by applying that algorithm to the solved puzzle; preview, favourite, filter/search, and animate any pattern from solved.
 - **Editor** — one authoritative sticker state edited through either the 2D unfolded net or the 3D stage. Palette and remaining-sticker counters, undo/redo, clear, reset, validation, keyboard shortcuts.
 - **Scanner** — webcam capture or photo upload per face using geometry-derived sticker templates, CIELAB + CIEDE2000 nearest-colour classification, k-means sampling, white-balance calibration, glare compensation, per-sticker confidence. Uncertain stickers block applying the scan until a human explicitly confirms or reassigns them.
+- **Virtual cube** — a fully interactive 3D puzzle for anyone without a physical cube, sharing the same authoritative state as the Solve and Editor tabs. Drag a sticker and its layer follows your finger live (release past halfway to snap to the nearest legal move, or let go early and it springs back with no change), drag the background or right-drag to orbit from any angle, scroll / pinch to zoom, or use Turn / Orbit modes and Reset view. Includes a full move pad (outer faces up front, wide and slice moves under "More moves"), animated scramble with its algorithm, undo/redo, reset, and **Solve & watch** which runs the verified solver and replays the solution live on the cube. Works for every supported puzzle (2×2–6×6 cubes, Void Cube, Tower, Pyraminx, Skewb, Ivy, Dino, Megaminx, Kilominx).
 - **Fix Physical Cube diagnostics** — colour counts, illegal colour pairs, missing/duplicate pieces, twists, flips, permutation parity, reachability/invariants, plain-language explanations with suggestions, and clickable sticker highlighting in both the 3D viewer and 2D net.
 - **Persistence & offline** — solves, favourites and settings in IndexedDB; production build registers a generated service worker that precaches the app shell (and the vendored minx runtime assets). Installable PWA manifest.
 - **Guide tab** — in-app documentation of puzzle notation, solver engines, integrity notes and credits.
@@ -54,11 +55,12 @@ src/
     diagnostics.ts invariants, parity, colour/piece checks, plain-language reports
     patterns.ts   122 verified patterns with generated final states
     scramble.ts, rng.ts, geom.ts, db.ts (IndexedDB)
+    virtualTurn.ts direct-manipulation drag model (candidate layer tangent scoring, live progress, move snapping)
   workers/        solver Web Worker protocol + worker client with Node fallback
   scanner/        colour science (CIELAB, CIEDE2000), templates, sampling, classification
-  store/          Zustand store: editing, undo/redo, solve flow, playback engine, persistence
-  viewer/         Three.js/R3F geometry + interactive 3D viewer with quaternion move animation
-  components/     Solve, Patterns, Editor, Scanner, Guide tabs; 2D NetView; PlaybackBar; panels
+  store/          Zustand store: editing, undo/redo, solve flow, playback engine, virtual-cube actions
+  viewer/         Three.js/R3F geometry, 3D viewer with quaternion move animation, interactive VirtualCubeViewer
+  components/     Solve, Patterns, Editor, Scanner, Virtual, Guide tabs; 2D NetView; PlaybackBar; panels
 scripts/
   verify.ts       standalone verification of definitions, diagnostics, patterns, solvers, scanner
   sync-cubing.mjs copies the vendored cubing runtime into public/cubing
@@ -95,7 +97,7 @@ npm run preview    # serve the production build locally
 | `npm run build` | `tsc --noEmit` then `vite build`, generating the offline service worker and precache manifest. |
 | `npm run preview` | Preview the production build (use `-- --port 4173 --strictPort` for e2e). |
 | `npm run typecheck` | TypeScript check only. |
-| `npm test` | Vitest unit/regression suites (core, diagnostics, solvers, patterns, scanner, store). |
+| `npm test` | Vitest unit/regression suites (core, diagnostics, solvers, patterns, scanner, store, virtual-turn gestures). |
 | `npm run test:e2e` | Playwright browser tests against the production build. |
 | `npm run verify` | Standalone verification harness; supports `--only=scanner|diagnostics|solvers|patterns|definitions`. |
 | `npm run sync-cubing` | Refresh the vendored `cubing` runtime files in `public/cubing`. |
@@ -108,12 +110,14 @@ npm run preview    # serve the production build locally
   - real solver output for all 14 puzzles, replay verification, already-solved and impossible-state rejection;
   - pattern library counts, move validity and stored final states across all categories;
   - scanner colour science (CIEDE2000, white balance), template sampling and uncertainty handling;
-  - store editing, undo/redo, diagnostics gating, solving and the playback engine.
+  - store editing, undo/redo, diagnostics gating, solving, the playback engine and virtual-cube actions (animated manual turns, chained scramble with single undo, solve & watch autoplay);
+  - virtual-cube direct manipulation across every puzzle: row/column layer selection over face spins (top-right down → R', bottom row left → D'), face-diagonal spins, centre-cap dials, live progress/handoff math, tower half-turns, order-3/order-5 snapping, every non-wide family reachable and fixed-centre no-ops.
 - **Verification harness (`npm run verify`)** prints detailed pass/fail sections for definitions, diagnostics, patterns, solvers and scanner.
 - **End-to-end browser tests (`npm run test:e2e`)** run on the built app (Playwright starts `npm run build && npm run preview -- --port 4173 --strictPort` unless a server is already on port 4173):
   - `tests/e2e/solve.spec.ts` — 3×3 solve + playback controls/speed, other solver families (2×2, Tower, Skewb, 5×5, Megaminx), impossible-state gating.
   - `tests/e2e/features.spec.ts` — pattern library search/favourites/category/cross-puzzle animation, 2D editor painting/undo/redo/keyboard/clear/validate, puzzle picker, guide and mobile layout.
   - `tests/e2e/scanner.spec.ts` — camera failure guidance, six uploaded synthetic face photos (one with an uncertain sticker that blocks applying until resolved), apply into the editor, validate, and solve.
+  - `tests/e2e/virtual.spec.ts` — Virtual tab placement, live finger-following layer drags (drag/reverse/commit/early-release snap-back), face-diagonal spins, orbit mode isolation, move pad (including wide moves), undo/redo/reset, animated scramble, Solve & watch autoplay, other puzzles, mobile layout and a touch-pointer swipe.
 
 Notes for e2e:
 

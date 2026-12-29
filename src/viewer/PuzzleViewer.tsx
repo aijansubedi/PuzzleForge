@@ -12,6 +12,10 @@ export type ViewerAnim = {
   token: number;
   duration: number;
   playing?: boolean;
+  /** Fraction of a live drag already completed before the animation took over. */
+  from?: number;
+  /** Explicit signed rotation angle (radians) for live-drag handoff. */
+  angle?: number;
 };
 
 export type PuzzleViewerProps = {
@@ -35,6 +39,20 @@ export type PuzzleViewerProps = {
 
 const UNPAINTED_COLOR = '#3f4c66';
 const easeInOut = (t: number) => t * t * t * (t * (t * 6 - 15) + 10);
+
+/**
+ * Shortest equivalent of a move's cumulative angle (wrapped to (-π, π]).
+ * Move definitions store cumulative angles for inverse turns (e.g. -3π/2 for
+ * R'); animating the shortest arc turns them 90° the proper way instead of
+ * spinning 270° around. Half turns normalize to +π; live-drag handoffs pass an
+ * explicit `angle` so their direction is preserved.
+ */
+function shortestTurnAngle(angle: number): number {
+  let a = angle;
+  while (a > Math.PI) a -= 2 * Math.PI;
+  while (a <= -Math.PI) a += 2 * Math.PI;
+  return a;
+}
 
 function StickerMesh({
   index,
@@ -87,7 +105,7 @@ function StickerMesh({
   );
 }
 
-function AnimatedGroup({
+export function AnimatedGroup({
   puzzle,
   anim,
   groupRef,
@@ -128,7 +146,9 @@ function AnimatedGroup({
     const axis = axisRef.current.set(mv.axis[0], mv.axis[1], mv.axis[2]);
     if (axis.lengthSq() < 1e-12) axis.set(0, 1, 0);
     axis.normalize();
-    grp.quaternion.setFromAxisAngle(axis, mv.angle * e);
+    const targetAngle = anim.angle ?? shortestTurnAngle(mv.angle);
+    const from = anim.from ?? 0;
+    grp.quaternion.setFromAxisAngle(axis, targetAngle * (from + (1 - from) * e));
     if (t >= 1 && finishedRef.current !== anim.token) {
       finishedRef.current = anim.token;
       onFinishRef.current?.(anim.token);

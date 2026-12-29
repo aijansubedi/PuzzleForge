@@ -4,7 +4,7 @@ import { applyMoves, isStrictlySolved, parseAlg, solvedState } from '../src/core
 import { makeScramble } from '../src/core/scramble';
 import { mulberry32 } from '../src/core/rng';
 import { getAllPatterns } from '../src/core/patterns';
-import { useAppStore, UNPAINTED, stepDurationFor } from '../src/store/useAppStore';
+import { useAppStore, UNPAINTED, stepDurationFor, manualDurationFor, scrambleDurationFor } from '../src/store/useAppStore';
 
 // The store schedules follow-up playback steps through window.setTimeout.
 const realSetTimeout = globalThis.setTimeout;
@@ -424,5 +424,205 @@ describe('store: pattern playback engine', () => {
     store().setActiveTab('patterns');
     expect(store().activeTab).toBe('patterns');
     void vi;
+  });
+});
+
+describe('store: virtual cube actions', () => {
+  it('computes clamped manual-turn and animated-scramble durations', () => {
+    expect(manualDurationFor(1)).toBe(230);
+    expect(manualDurationFor(3)).toBe(90);
+    expect(manualDurationFor(0.25)).toBe(700);
+    expect(manualDurationFor(0)).toBe(700);
+    expect(manualDurationFor(99)).toBe(90);
+    expect(scrambleDurationFor(0)).toBe(1);
+    expect(scrambleDurationFor(1)).toBe(150);
+    expect(scrambleDurationFor(9)).toBe(144);
+    expect(scrambleDurationFor(20)).toBe(65);
+    expect(scrambleDurationFor(100)).toBe(45);
+  });
+
+  it('animates a manual turn, commits it on finish and supports undo / redo', () => {
+    reset('3x3');
+    const p = getPuzzle('3x3');
+    const store = () => useAppStore.getState();
+    const solved = solvedState(p);
+    const afterR = applyMoves(solved, parseAlg(p, 'R'));
+    const savedSequence = { label: 'old', kind: 'custom' as const, base: solved, moves: ['U'] };
+    store().setSequence(savedSequence);
+    store().seek(0);
+
+    store().performMove('R');
+    let s = store();
+    expect(s.sequence).toBeNull();
+    expect(s.anim).toMatchObject({ move: 'R', dir: 1, manual: true });
+    expect(s.anim?.duration).toBe(manualDurationFor(s.speed));
+    expect(s.state).toEqual(solved); // the commit happens when the animation completes
+    expect(s.undoStack).toHaveLength(1);
+    expect(s.isPlaying).toBe(false);
+
+    // Another turn is ignored while one is animating.
+    store().performMove('U');
+    expect(store().anim?.move).toBe('R');
+    expect(store().state).toEqual(solved);
+
+    // Undo / redo refuse to run mid-animation so the commit cannot get out of sync.
+    store().undo();
+    expect(store().state).toEqual(solved);
+    expect(store().undoStack).toHaveLength(1);
+    store().redo();
+    expect(store().state).toEqual(solved);
+
+    const token = s.anim!.token;
+    store().finishAnim(token - 1); // stale token ignored
+    expect(store().anim).not.toBeNull();
+    store().finishAnim(token);
+    s = store();
+    expect(s.anim).toBeNull();
+    expect(s.state).toEqual(afterR);
+    expect(s.isPlaying).toBe(false);
+    expect(s.undoStack).toHaveLength(1);
+
+    // Unknown moves are rejected without side effects.
+    store().performMove('not-a-move');
+    expect(store().anim).toBeNull();
+    expect(store().undoStack).toHaveLength(1);
+
+    // Undo / redo apply the committed turn immediately, with no animation.
+    store().undo();
+    expect(store().state).toEqual(solved);
+    expect(store().redoStack).toHaveLength(1);
+    store().redo();
+    expect(store().state).toEqual(afterR);
+
+    // Each manual turn gets its own undo entry.
+    store().performMove('R');
+    store().finishAnim(store().anim!.token);
+    expect(store().state).toEqual(applyMoves(afterR, parseAlg(p, 'R')));
+    expect(store().undoStack).toHaveLength(2);
+    expect(store().anim).toBeNull();
+  });
+
+  it('hands a live drag off to the remaining turn animation', () => {
+    reset('3x3');
+    const p = getPuzzle('3x3');
+    const store = () => useAppStore.getState();
+    const solved = solvedState(p);
+    const base = manualDurationFor(store().speed);
+
+    store().performMove("R'", { from: 0.8, angle: Math.PI / 2 });
+    let s = store();
+    expect(s.anim).toMatchObject({ move: "R'", dir: 1, manual: true, from: 0.8, angle: Math.PI / 2 });
+    expect(s.anim?.duration).toBe(Math.max(50, Math.round(base * 0.2)));
+    expect(s.state).toEqual(solved);
+    expect(s.undoStack).toHaveLength(1);
+    store().finishAnim(s.anim!.token);
+    s = store();
+    expect(s.anim).toBeNull();
+    expect(s.state).toEqual(applyMoves(solved, parseAlg(p, "R'")));
+
+    // Overshoot settles back over the remaining fraction.
+    store().performMove('F', { from: 1.3 });
+    expect(store().anim?.from).toBe(1.3);
+    expect(store().anim?.angle).toBeUndefined();
+    expect(store().anim?.duration).toBe(Math.max(50, Math.round(base * 0.3)));
+    store().finishAnim(store().anim!.token);
+
+    // Zero progress means a full turn; invalid handoff numbers are ignored.
+    store().performMove('R', { from: 0 });
+    expect(store().anim?.from).toBe(0);
+    expect(store().anim?.duration).toBe(base);
+    store().finishAnim(store().anim!.token);
+
+    store().performMove('U', { from: Number.NaN, angle: Number.NaN });
+    expect(store().anim?.from).toBeUndefined();
+    expect(store().anim?.angle).toBeUndefined();
+    expect(store().anim?.duration).toBe(base);
+    store().finishAnim(store().anim!.token);
+
+    // Stale or huge handoffs never exceed the normal turn duration.
+    store().performMove('R', { from: 5, angle: 0 });
+    expect(store().anim?.duration).toBe(Math.max(50, base));
+  });
+
+  it('animates a scramble as a chained single undoable action', () => {
+    reset('2x2');
+    const p = getPuzzle('2x2');
+    const store = () => useAppStore.getState();
+    const solved = solvedState(p);
+
+    store().scrambleAnimated(8);
+    let s = store();
+    expect(s.lastScramble).toHaveLength(8);
+    expect(s.state).toEqual(solved);
+    expect(s.undoStack).toHaveLength(1);
+    expect(s.anim).toMatchObject({ move: s.lastScramble![0], dir: 1, manual: true });
+    expect(s.anim?.queue).toEqual(s.lastScramble!.slice(1));
+    expect(s.anim?.duration).toBe(scrambleDurationFor(8));
+
+    // Stale tokens and competing actions are ignored while the chain runs.
+    store().finishAnim(s.anim!.token + 99);
+    expect(store().anim?.move).toBe(s.lastScramble![0]);
+    store().scrambleAnimated(2);
+    store().performMove('R');
+    expect(store().lastScramble).toHaveLength(8);
+    expect(store().anim?.move).toBe(s.lastScramble![0]);
+
+    let guard = 0;
+    let prevToken = store().anim!.token;
+    while (store().anim && guard++ < 30) {
+      const a = store().anim!;
+      if (guard > 1) expect(a.token).toBeGreaterThan(prevToken);
+      prevToken = a.token;
+      store().finishAnim(a.token);
+    }
+    s = store();
+    expect(guard).toBeLessThanOrEqual(8);
+    expect(s.anim).toBeNull();
+    expect(s.isPlaying).toBe(false);
+    expect(s.state).toEqual(applyMoves(solved, s.lastScramble!.map((nm) => p.moveByName[nm])));
+    expect(isStrictlySolved(p, s.state)).toBe(false);
+    expect(s.undoStack).toHaveLength(1);
+
+    // Undo reverts the entire scramble in one step.
+    store().undo();
+    expect(store().state).toEqual(solved);
+  });
+
+  it('solve({ autoPlay: true }) starts verified playback and finishes strictly solved', async () => {
+    reset('2x2');
+    const p = getPuzzle('2x2');
+    const store = () => useAppStore.getState();
+
+    // Already solved: no sequence, no autoplay.
+    await store().solve({ autoPlay: true });
+    expect(store().solution?.moves).toEqual([]);
+    expect(store().isPlaying).toBe(false);
+    expect(store().anim).toBeNull();
+
+    reset('2x2');
+    store().scramble(6);
+    await store().solve({ autoPlay: true });
+    let s = store();
+    expect(s.solveStatus).toBe('done');
+    expect(s.solveError).toBeNull();
+    expect(s.solution).not.toBeNull();
+    const moves = s.solution!.moves;
+    expect(moves.length).toBeGreaterThan(0);
+    expect(s.sequence?.moves).toEqual(moves);
+    expect(s.cursor).toBe(0);
+    expect(s.isPlaying).toBe(true);
+    expect(s.anim).toMatchObject({ move: moves[0], dir: 1, playing: true });
+
+    let guard = 0;
+    while (store().anim && guard++ < 100) {
+      store().finishAnim(store().anim!.token);
+    }
+    s = store();
+    expect(guard).toBeLessThan(100);
+    expect(s.anim).toBeNull();
+    expect(s.isPlaying).toBe(false);
+    expect(s.cursor).toBe(moves.length);
+    expect(isStrictlySolved(p, s.state)).toBe(true);
+    expect(s.solveStatus).toBe('done');
   });
 });
