@@ -74,7 +74,6 @@ function VirtualScene({
   onTurn,
   mode,
   resetToken,
-  previewMove,
   onPreview,
   hovered,
   onHover,
@@ -88,7 +87,6 @@ function VirtualScene({
   onTurn: (moveName: string, opts?: VirtualTurnHandoff) => void;
   mode: VirtualTurnMode;
   resetToken: number;
-  previewMove: string | null;
   onPreview: (move: string | null) => void;
   hovered: number | null;
   onHover: (index: number | null) => void;
@@ -149,10 +147,6 @@ function VirtualScene({
   const animMove = anim ? puzzle.moveByName[anim.move] : null;
   const movingSet = useMemo(() => new Set<number>(animMove ? animMove.stickers : []), [animMove]);
   const dragSet = useMemo(() => new Set<number>(dragLayer ? dragLayer.stickers : []), [dragLayer]);
-  const previewSet = useMemo(() => {
-    const mv = previewMove ? puzzle.moveByName[previewMove] : null;
-    return new Set<number>(mv ? mv.stickers : []);
-  }, [previewMove, puzzle]);
 
   const applyDragRotation = (angle: number) => {
     const grp = dragGroupRef.current;
@@ -378,11 +372,9 @@ function VirtualScene({
     const c = state[i];
     const unpainted = c === undefined || c >= puzzle.colors.length || c === UNPAINTED;
     const hex = unpainted ? UNPAINTED_COLOR : puzzle.colors[c].hex;
-    const draggingLayer = dragLayer !== null && dragSet.has(i);
-    const isPreview = previewSet.has(i) || draggingLayer;
     const isHover = mode === 'turn' && !anim && !dragLayer && hovered === i;
-    const emissive = isPreview ? '#38bdf8' : isHover ? '#38bdf8' : unpainted ? '#0f172a' : '#000000';
-    const intensity = isPreview ? 0.62 : isHover ? 0.34 : unpainted ? 0.35 : 0;
+    const emissive = isHover ? '#38bdf8' : unpainted ? '#0f172a' : '#000000';
+    const intensity = isHover ? 0.34 : unpainted ? 0.35 : 0;
     return (
       <mesh
         key={`${keyPrefix}-${i}`}
@@ -554,7 +546,6 @@ export function VirtualCubeViewer(props: VirtualCubeViewerProps) {
           onTurn={onTurn}
           mode={mode}
           resetToken={resetToken}
-          previewMove={previewMove}
           onPreview={setPreviewMove}
           hovered={hover}
           onHover={setHover}
